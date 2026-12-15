@@ -10,7 +10,14 @@ from PyQt5.QtCore import Qt, pyqtSignal, QModelIndex
 from PyQt5.QtGui import QBrush, QFont, QFontMetrics
 from PyQt5.QtWidgets import QTableView
 
+from hscommon.trans import trget
+from qt.mark_column import ALLOWED, BLOCKED, MarkColumnDelegate
 from qt.table import Table
+
+tr = trget("ui")
+
+# What the mark column shows for a file outside the filter: BLOCKED, ALLOWED or None.
+MARK_STATE_ROLE = Qt.UserRole + 2
 
 
 class ResultsModel(Table):
@@ -26,6 +33,8 @@ class ResultsModel(Table):
 
         app.willSavePrefs.connect(self.appWillSavePrefs)
         self.prefs = app.prefs
+        self.mark_column_delegate = MarkColumnDelegate(self, "marked", MARK_STATE_ROLE)
+        view.setItemDelegate(self.mark_column_delegate)
 
     def _getData(self, row, column, role):
         if column.name == "marked":
@@ -33,6 +42,14 @@ class ResultsModel(Table):
                 return QBrush(self.prefs.result_table_ref_background_color)
             if role == Qt.CheckStateRole and row.markable:
                 return Qt.Checked if row.marked else Qt.Unchecked
+            if role == MARK_STATE_ROLE:
+                return self._mark_state(row)
+            if role == Qt.ToolTipRole:
+                state = self._mark_state(row)
+                if state == BLOCKED:
+                    return tr("Doesn't match the filter. Click to allow marking.")
+                if state == ALLOWED:
+                    return tr("Doesn't match the filter.")
             return None
         if role == Qt.DisplayRole:
             data = row.data_delta if self.model.delta_values else row.data
@@ -73,6 +90,16 @@ class ResultsModel(Table):
         elif role == Qt.EditRole and column.name == "name":
             return self.model.rename_selected(value)
         return False
+
+    def _mark_state(self, row):
+        if row.marking_blocked_by_filter:
+            return BLOCKED
+        if row.allowed_outside_filter:
+            return ALLOWED
+        return None
+
+    def allow_marking(self, index):
+        self.model[index.row()].allow_marking()
 
     def sort(self, column, order):
         column = self.model.COLUMNS[column]

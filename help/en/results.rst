@@ -102,8 +102,14 @@ duplicate in the results. Only duplicate *groups* having at least one duplicate 
 will be shown.
 
 When having groups where not all duplicates match the filter, we still show all duplicates of
-the group. However, non-matching duplicates are in "reference mode". Therefore, you can perform
-actions like "Mark All" and be sure to only mark filtered duplicates.
+the group. However, non-matching duplicates can't be marked: they show a red cross instead of a
+checkbox. Therefore, you can perform actions like "Mark All" and be sure to only mark filtered
+duplicates.
+
+To mark a non-matching duplicate anyway, click its cross: it becomes a red checkbox, which marks
+like any other. A marked red checkbox is acted on along with the filtered duplicates, and Mark
+All and Invert Marking include it. Unmarking it, Mark None, or changing the filter turns it back
+into a cross.
 
 To go back to unfiltered result, blank out the field or click on the "X".
 
