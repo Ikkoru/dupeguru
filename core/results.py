@@ -53,6 +53,11 @@ class Results(Markable):
         # Marked references are kept apart from Markable's marks so that Mark All, Invert Marking
         # and marking the selection never mark a reference: only marking that one file does.
         self.__marked_refs = set()
+        # Files the filter doesn't match, shown with a group it does, that the user allowed to be
+        # marked one by one. Marked, they are acted on like the files the filter matches. Each
+        # filter starts without any, and unmarking one takes the permission back, so that a
+        # stray click or Mark None can't leave such a file ready to be marked by Mark All.
+        self.__allowed = set()
         self.__recalculate_stats()
         self.__marked_size = 0
         self.app = app
@@ -70,49 +75,76 @@ class Results(Markable):
         return self.__total_count
 
     def _is_markable(self, dupe):
-        if dupe.is_ref:
-            return False
-        g = self.get_group_of_duplicate(dupe)
-        if not g:
-            return False
-        if dupe is g.ref:
-            return False
-        if self.__filtered_dupes and dupe not in self.__filtered_dupes:
-            return False
-        return True
+        return self.__is_dupe_markable_unfiltered(dupe) and not self.__held_by_filter(dupe)
 
     def mark_all(self):
         if self.__filters:
-            self.mark_multiple(self.__filtered_dupes)
+            self.mark_multiple(self.__shown_markable())
         else:
             Markable.mark_all(self)
 
     def mark_invert(self):
         if self.__filters:
-            self.mark_toggle_multiple(self.__filtered_dupes)
+            self.mark_toggle_multiple(self.__shown_markable())
         else:
             Markable.mark_invert(self)
 
     def mark_none(self):
         if self.__filters:
-            self.unmark_multiple(self.__filtered_dupes)
-            self.__marked_refs -= self.__filtered_dupes
+            shown = self.__shown_markable()
+            self.unmark_multiple(shown)
+            self.__marked_refs -= shown
+            self.__allowed = set()
         else:
             Markable.mark_none(self)
             self.__marked_refs = set()
 
+    def mark_toggle(self, o):
+        was_marked = self.is_marked(o)
+        if not Markable.mark_toggle(self, o):
+            return False
+        if was_marked:
+            self.__allowed.discard(o)
+        return True
+
     @property
     def mark_count(self):
-        """How many duplicates are marked; with a filter on, only those the filter shows.
+        """How many duplicates are marked; with a filter on, only those the filter matches and
+        those allowed to be marked without matching it.
 
         The actions on marked files act only on those, so this is the count their confirmations
         give. The marks the filter hides are kept for when it is cleared.
         """
         if self.__filtered_dupes is None:
             return Markable.mark_count.fget(self)
-        return sum(1 for dupe in self.__filtered_dupes if self.is_marked(dupe))
+        return sum(1 for dupe in self.__shown_markable() if self.is_marked(dupe))
 
     # ---Private
+    def __is_dupe_markable_unfiltered(self, dupe) -> bool:
+        if dupe.is_ref:
+            return False
+        g = self.get_group_of_duplicate(dupe)
+        if not g:
+            return False
+        return dupe is not g.ref
+
+    def __is_ref_markable_unfiltered(self, file: File) -> bool:
+        if not self.app.options.get("allow_marking_refs", False):
+            return False
+        if file.is_ref:
+            return False
+        g = self.get_group_of_duplicate(file)
+        return g is not None and file is g.ref
+
+    def __held_by_filter(self, file) -> bool:
+        if not self.__filtered_dupes:
+            return False
+        return file not in self.__filtered_dupes and file not in self.__allowed
+
+    def __shown_markable(self) -> set:
+        """The files the actions on marked files can reach while a filter is on."""
+        return self.__filtered_dupes | self.__allowed
+
     def __get_dupe_list(self):
         if self.__dupes is None or self.refresh_required:
             self.__dupes = flatten(group.dupes for group in self.groups)
@@ -125,7 +157,10 @@ class Results(Markable):
                     self.groups,
                 )
             if self.__filtered_dupes:
-                self.__dupes = [dupe for dupe in self.__dupes if dupe in self.__filtered_dupes]
+                # The allowed files too, so that none that is marked is out of sight in the
+                # duplicates-only view.
+                shown = self.__shown_markable()
+                self.__dupes = [dupe for dupe in self.__dupes if dupe in shown]
             sd = self.__dupes_sort_descriptor
             if sd:
                 self.sort_dupes(sd[0], sd[1], sd[2])
@@ -147,10 +182,11 @@ class Results(Markable):
             total_count = self.__total_count
             total_size = self.__total_size
         else:
+            shown = self.__shown_markable()
             mark_count = self.mark_count
-            marked_size = sum(dupe.size for dupe in self.__filtered_dupes if self.is_marked(dupe))
-            total_count = len([dupe for dupe in self.__filtered_dupes if self.is_markable(dupe)])
-            total_size = sum(dupe.size for dupe in self.__filtered_dupes if self.is_markable(dupe))
+            marked_size = sum(dupe.size for dupe in shown if self.is_marked(dupe))
+            total_count = len([dupe for dupe in shown if self.is_markable(dupe)])
+            total_size = sum(dupe.size for dupe in shown if self.is_markable(dupe))
         result = tr("%d / %d (%s / %s) duplicates marked.") % (
             mark_count,
             total_count,
@@ -206,6 +242,7 @@ class Results(Markable):
 
         :param str filter_str: a string containing a regexp to filter dupes with.
         """
+        self.__allowed = set()
         if not filter_str:
             self.__filtered_dupes = None
             self.__filtered_groups = None
@@ -246,16 +283,36 @@ class Results(Markable):
         Only with the ``allow_marking_refs`` option on, and never for a file from a reference
         folder (``is_ref``), whose folder state says it must not be deleted.
         """
-        if not self.app.options.get("allow_marking_refs", False):
-            return False
-        if file.is_ref:
+        return self.__is_ref_markable_unfiltered(file) and not self.__held_by_filter(file)
+
+    def is_outside_filter(self, file: File) -> bool:
+        """Whether a filter is on and ``file``, shown because another file of its group matches
+        it, doesn't."""
+        if not self.__filtered_dupes or file in self.__filtered_dupes:
             return False
         g = self.get_group_of_duplicate(file)
-        if not g or file is not g.ref:
+        return g is not None and any(f in self.__filtered_dupes for f in g)
+
+    def filter_blocks_marking(self, file: File) -> bool:
+        """Whether ``file`` could be marked but for the filter, until :meth:`allow_marking`."""
+        if file in self.__allowed or not self.is_outside_filter(file):
             return False
-        if self.__filtered_dupes and file not in self.__filtered_dupes:
+        return self.__is_dupe_markable_unfiltered(file) or self.__is_ref_markable_unfiltered(file)
+
+    def allow_marking(self, file: File) -> bool:
+        """Let ``file``, which the filter doesn't match, be marked like the files it does.
+
+        The permission lasts until the file is unmarked or the filter changes.
+        """
+        if not self.filter_blocks_marking(file):
             return False
+        self.__allowed.add(file)
+        self.__dupes = None
         return True
+
+    def is_allowed_outside_filter(self, file: File) -> bool:
+        """Whether ``file`` doesn't match the filter and was allowed to be marked anyway."""
+        return file in self.__allowed
 
     def is_ref_marked(self, file: File) -> bool:
         """Whether ``file`` is a marked reference. A mark is valid only while the file is still
@@ -271,6 +328,8 @@ class Results(Markable):
     def unmark_ref(self, file: File) -> bool:
         if file not in self.__marked_refs:
             return False
+        if self.is_ref_marked(file):
+            self.__allowed.discard(file)
         self.__marked_refs.discard(file)
         return True
 
@@ -360,6 +419,9 @@ class Results(Markable):
             return False
         self._remove_mark_flag(dupe)
         self.__marked_refs.discard(r)
+        # Like their marks, the permissions don't follow the files into their new places.
+        self.__allowed.discard(dupe)
+        self.__allowed.discard(r)
         if not r.is_ref:
             self.__total_count += 1
             self.__total_size += r.size
@@ -394,7 +456,10 @@ class Results(Markable):
             # The duplicates go first: a reference's removal can dissolve its group.
             self.remove_duplicates([f for f in to_remove if f not in refs])
             self.__remove_refs([f for f in to_remove if f in refs])
+            # A file outside the filter that couldn't be acted on stays allowed, to be marked again.
+            allowed = {dupe for dupe, _ in self.problems if dupe in self.__allowed}
             self.mark_none()
+            self.__allowed |= allowed
             for dupe, _ in self.problems:
                 if dupe in refs:
                     self.mark_ref(dupe)
@@ -416,8 +481,10 @@ class Results(Markable):
             group.remove_dupe(ref, False)
             del self.__group_of_duplicate[ref]
             self.__marked_refs.discard(ref)
+            self.__allowed.discard(ref)
             if group:
                 self._remove_mark_flag(group.ref)
+                self.__allowed.discard(group.ref)
                 affected_groups.add(group)
             else:
                 for f in others:
@@ -447,6 +514,7 @@ class Results(Markable):
             group.remove_dupe(dupe, False)
             del self.__group_of_duplicate[dupe]
             self._remove_mark_flag(dupe)
+            self.__allowed.discard(dupe)
             self.__total_count -= 1
             self.__total_size = max(0, self.__total_size - dupe.size)
             if not group:

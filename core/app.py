@@ -690,6 +690,11 @@ class DupeGuru(Broadcaster):
             self.results.unmark(dupe)
         self.notify("marking_changed")
 
+    def allow_marking(self, dupe) -> None:
+        """Let ``dupe``, shown with its group but not matching the filter, be marked."""
+        if self.results.allow_marking(dupe):
+            self.notify("marking_changed")
+
     def open_selected(self):
         """Open :attr:`selected_dupes` with their associated application."""
         if len(self.selected_dupes) > 10 and not self.view.ask_yes_no(MSG_MANY_FILES_TO_OPEN):

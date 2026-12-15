@@ -79,6 +79,19 @@ class DupeRow(Row):
     def marked(self, value):
         self._app.mark_dupe(self._dupe, value)
 
+    @property
+    def marking_blocked_by_filter(self) -> bool:
+        """Whether the file could be marked but doesn't match the filter."""
+        return self._app.results.filter_blocks_marking(self._dupe)
+
+    @property
+    def allowed_outside_filter(self) -> bool:
+        """Whether the file doesn't match the filter and was allowed to be marked anyway."""
+        return self._app.results.is_allowed_outside_filter(self._dupe)
+
+    def allow_marking(self) -> None:
+        self._app.allow_marking(self._dupe)
+
 
 class ResultTable(GUITable, DupeGuruGUIObject):
     def __init__(self, app):
