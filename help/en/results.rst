@@ -161,6 +161,13 @@ Action Menu
     Open the file with the application associated with selected file's type.
 **Reveal Selected in Finder:**
     Open the folder containing selected file.
+**Compare Folders:**
+    Lists the files that the folders of the selected file's group don't have in common: a file
+    is left out when the results group it with a file in each of the other folders, whatever its
+    name there, or when each other folder has a file at the same path with the same content.
+    The files are aligned by their path in the compared folders, with each folder's size of
+    them and why they are listed. The comparison starts with the folders the files are in; Up a
+    Level compares the folders that hold those instead. Double-click a file to open its folder.
 **Invoke Custom Command:**
     Invokes the external application you've set up in your preferences using the current selection
     as arguments in the invocation.

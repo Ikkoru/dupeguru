@@ -147,6 +147,13 @@ class ResultWindow(QMainWindow):
                 self.revealTriggered,
             ),
             (
+                "actionCompareFolders",
+                "",
+                "",
+                tr("Compare Folders..."),
+                self.app.model.compare_selected_folders,
+            ),
+            (
                 "actionRenameSelected",
                 "F2",
                 "",
@@ -254,6 +261,7 @@ class ResultWindow(QMainWindow):
         self.menuActions.addSeparator()
         self.menuActions.addAction(self.actionOpenSelected)
         self.menuActions.addAction(self.actionRevealSelected)
+        self.menuActions.addAction(self.actionCompareFolders)
         self.menuActions.addAction(self.actionInvokeCustomCommand)
         self.menuActions.addAction(self.actionRenameSelected)
         self.menuMark.addAction(self.actionMarkAll)
@@ -318,6 +326,7 @@ class ResultWindow(QMainWindow):
         action_menu.addSeparator()
         action_menu.addAction(self.actionOpenSelected)
         action_menu.addAction(self.actionRevealSelected)
+        action_menu.addAction(self.actionCompareFolders)
         action_menu.addAction(self.actionInvokeCustomCommand)
         action_menu.addAction(self.actionRenameSelected)
         self.actionActions.setMenu(action_menu)

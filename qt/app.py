@@ -26,6 +26,7 @@ from qt.preferences import Preferences
 from qt.result_window import ResultWindow
 from qt.directories_dialog import DirectoriesDialog
 from qt.problem_dialog import ProblemDialog
+from qt.folder_compare_dialog import FolderCompareDialog
 from qt.ignore_list_dialog import IgnoreListDialog
 from qt.exclude_list_dialog import ExcludeListDialog
 from qt.deletion_options import DeletionOptions
@@ -60,6 +61,7 @@ class DupeGuru(QObject):
         core.pe.photo.PLAT_SPECIFIC_PHOTO_CLASS = PlatSpecificPhoto
         self._setupActions()
         self.details_dialog = None
+        self.folderCompareDialog = None
         self._update_options()
         self.recentResults = Recent(self, "recentResults")
         self.recentResults.mustOpenItem.connect(self.model.load_from)
@@ -420,6 +422,11 @@ class DupeGuru(QObject):
             self.details_dialog.close()
             # if we don't do the following, Qt will crash when we recreate the Results dialog
             self.details_dialog.setParent(None)
+        if self.folderCompareDialog is not None:
+            # A child of the results window, which goes with it: the next comparison makes one.
+            self.folderCompareDialog.close()
+            self.folderCompareDialog.setParent(None)
+            self.folderCompareDialog = None
         if self.resultWindow is not None:
             self.resultWindow.close()
             # This is better for tabs, as it takes care of duplicate items in menu bar
@@ -436,6 +443,15 @@ class DupeGuru(QObject):
 
     def show_problem_dialog(self):
         self.problemDialog.show()
+
+    def show_folder_comparison(self, comparison):
+        # One window, kept: going up or down a level shows the new comparison in it.
+        if self.folderCompareDialog is None:
+            self.folderCompareDialog = FolderCompareDialog(self.resultWindow, self)
+        self.folderCompareDialog.load(comparison)
+        self.folderCompareDialog.show()
+        self.folderCompareDialog.raise_()
+        self.folderCompareDialog.activateWindow()
 
     def select_dest_folder(self, prompt):
         flags = QFileDialog.ShowDirsOnly
