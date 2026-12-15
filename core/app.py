@@ -27,6 +27,7 @@ from core import se, me, pe
 from core.pe.photo import get_delta_dimensions
 from core.util import cmp_value, fix_surrogate_encoding
 from core import directories, results, export, fs, prioritize
+from core.folder_compare import FolderComparison
 from core.ignore import IgnoreList
 from core.exclude import ExcludeDict as ExcludeList
 from core.scanner import ScanType
@@ -61,6 +62,7 @@ class JobType:
     MOVE = "job_move"
     COPY = "job_copy"
     DELETE = "job_delete"
+    COMPARE_FOLDERS = "job_compare_folders"
 
 
 class AppMode:
@@ -75,6 +77,7 @@ JOBID2TITLE = {
     JobType.MOVE: tr("Moving"),
     JobType.COPY: tr("Copying"),
     JobType.DELETE: tr("Sending to Trash"),
+    JobType.COMPARE_FOLDERS: tr("Comparing folders"),
 }
 
 
@@ -155,6 +158,8 @@ class DupeGuru(Broadcaster):
             "rehash_ignore_mtime": False,
         }
         self.selected_dupes = []
+        # The comparison the Compare Folders job works on, shown when it completes.
+        self.folder_comparison = None
         self.details_panel = DetailsPanel(self)
         self.directory_tree = DirectoryTree(self)
         self.problem_dialog = ProblemDialog(self)
@@ -306,6 +311,8 @@ class DupeGuru(Broadcaster):
             self._recreate_result_table()
             self._results_changed()
             self.view.show_results_window()
+        if jobid == JobType.COMPARE_FOLDERS:
+            self.view.show_folder_comparison(self.folder_comparison)
         if jobid in {JobType.COPY, JobType.MOVE, JobType.DELETE}:
             if self.results.problems:
                 self.problem_dialog.refresh()
@@ -752,6 +759,24 @@ class DupeGuru(Broadcaster):
     def reveal_selected(self):
         if self.selected_dupes:
             desktop.reveal_path(self.selected_dupes[0].path)
+
+    def compare_selected_folders(self) -> None:
+        """Compare the folders of the files in the first selected file's group."""
+        if not self.selected_dupes:
+            return
+        group = self.results.get_group_of_duplicate(self.selected_dupes[0])
+        if group is None:
+            return
+        comparison = FolderComparison(list(group), self.results)
+        if len(comparison.roots) < 2:
+            self.view.show_message(tr("The files of this group are all in the same folder."))
+            return
+        self.compare_folders(comparison)
+
+    def compare_folders(self, comparison: FolderComparison) -> None:
+        """Read and compare ``comparison``'s folders as a job, then show the result."""
+        self.folder_comparison = comparison
+        self._start_job(JobType.COMPARE_FOLDERS, comparison.compute)
 
     def save(self):
         if not op.exists(self.appdata):
