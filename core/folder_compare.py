@@ -30,7 +30,8 @@ class Row(NamedTuple):
     relative_path: str
     #: One per compared folder: the file there, or None.
     entries: List[Optional[Entry]]
-    status: str
+    #: What the cells can't show ("Different size", "Different content"), or None.
+    status: Optional[str]
 
 
 def _key(relative: str) -> str:
@@ -169,7 +170,6 @@ class FolderComparison:
                 held = held_cache[id(group)] = self._folders_holding(group, roots)
             return len(held) == len(roots)
 
-        names = self.column_names()
         # A file the results pair with one in every other folder is accounted for, whatever its
         # name there; what is left is compared by path.
         listings = [{k: e for k, e in listing.items() if not in_common(e)} for listing in listings]
@@ -182,16 +182,15 @@ class FolderComparison:
             present = [entry for entry in entries if entry is not None]
             first = next(i for i, entry in enumerate(entries) if entry is not None)
             relative = str(entries[first].path.relative_to(roots[first]))
-            missing = [names[i] for i, entry in enumerate(entries) if entry is None]
-            if len(present) == 1:
-                status = tr("Only in {}").format(names[first])
-            elif missing:
-                status = tr("Not in {}").format(", ".join(missing))
-            elif len({entry.size for entry in present}) > 1:
+            # Which folders lack the file, the empty cells already say; the status tells what
+            # the cells can't: sizes that differ by less than they're rounded to, and content.
+            status = None
+            if len({entry.size for entry in present}) > 1:
                 status = tr("Different size")
-            else:
+            elif len(present) == len(entries):
+                # Bytes are read only where every folder has the file: one that a folder lacks
+                # is listed anyway, and reading, say, two copies of a video would only delay it.
                 to_compare.append((len(rows), relative, entries))
-                status = None
             rows.append(Row(relative, entries, status))
         identical = set()
         for index, relative, entries in j.iter_with_progress(to_compare, tr("Comparing files of the same size: %d/%d")):

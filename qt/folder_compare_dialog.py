@@ -5,7 +5,7 @@
 """The Compare Folders window: the files that the folders of a group's files don't have in
 common, one row per relative path, one size column per folder."""
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QRect, QSize
 from PyQt5.QtGui import QStandardItem, QStandardItemModel
 from PyQt5.QtWidgets import (
     QAbstractItemView,
@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QStyle,
     QTableView,
@@ -25,11 +26,20 @@ from hscommon.util import format_size
 
 tr = trget("ui")
 
-# The value a column sorts by: the path column by the comparison's own order, which keeps a
-# folder's files together; the size columns by bytes, an absent file first.
+# The value a column sorts by: the path column by the row's index in the comparison, whose order
+# keeps a folder's files together; the size columns by bytes, an absent file first. The path
+# column's value is also how a cell finds its row, whatever the sorting.
 SORT_ROLE = Qt.UserRole + 1
-# The file a cell stands for, which a double-click shows in its folder.
-PATH_ROLE = Qt.UserRole + 2
+
+
+class ContentSizedTable(QTableView):
+    """A table whose size hint is its whole content, so that the dialog's layout works out the
+    window's size, the wrapped summary under it included."""
+
+    content_size = QSize(400, 100)
+
+    def sizeHint(self) -> QSize:
+        return self.content_size
 
 
 class FolderCompareDialog(QDialog):
@@ -49,14 +59,17 @@ class FolderCompareDialog(QDialog):
         self.summaryLabel.setWordWrap(True)
         self.model = QStandardItemModel(self)
         self.model.setSortRole(SORT_ROLE)
-        self.view = QTableView()
+        self.view = ContentSizedTable()
         self.view.setModel(self.model)
         self.view.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.view.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.view.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.view.setSortingEnabled(True)
         self.view.verticalHeader().hide()
         self.view.setWordWrap(False)
         self.view.doubleClicked.connect(self._reveal)
+        self.view.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._show_context_menu)
         buttons = QHBoxLayout()
         buttons.addWidget(self.upButton)
         buttons.addWidget(self.downButton)
@@ -70,28 +83,29 @@ class FolderCompareDialog(QDialog):
         self.comparison = comparison
         names = comparison.column_names()
         roots = comparison.roots
+        # Only when a row has something to say there: which folders lack a file, the empty
+        # cells show.
+        with_status = any(row.status for row in comparison.rows)
         self.model.clear()
-        self.model.setHorizontalHeaderLabels([tr("Path"), *names, tr("Status")])
+        self.model.setHorizontalHeaderLabels([tr("Path"), *names] + ([tr("Status")] if with_status else []))
         for i, root in enumerate(roots, start=1):
             self.model.horizontalHeaderItem(i).setToolTip(str(root))
         for order, row in enumerate(comparison.rows):
-            first = next(entry for entry in row.entries if entry is not None)
             path_item = QStandardItem(row.relative_path)
             path_item.setData(order, SORT_ROLE)
-            path_item.setData(str(first.path), PATH_ROLE)
             items = [path_item]
             for entry in row.entries:
                 item = QStandardItem("" if entry is None else format_size(entry.size, 2))
                 item.setData(-1 if entry is None else entry.size, SORT_ROLE)
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if entry is not None:
-                    item.setData(str(entry.path), PATH_ROLE)
-                    item.setToolTip(str(entry.path))
+                    # The exact size too: two sizes can differ by less than they're rounded to.
+                    item.setToolTip(tr("{}\n{:,} bytes").format(entry.path, entry.size))
                 items.append(item)
-            status_item = QStandardItem(row.status)
-            status_item.setData(row.status, SORT_ROLE)
-            status_item.setData(str(first.path), PATH_ROLE)
-            items.append(status_item)
+            if with_status:
+                status_item = QStandardItem(row.status or "")
+                status_item.setData(row.status or "", SORT_ROLE)
+                items.append(status_item)
             self.model.appendRow(items)
         self.view.sortByColumn(0, Qt.AscendingOrder)
         self.summaryLabel.setText(self._summary(names))
@@ -129,15 +143,61 @@ class FolderCompareDialog(QDialog):
         width += 2 * view.frameWidth() + view.style().pixelMetric(QStyle.PM_ScrollBarExtent)
         rows = max(1, self.model.rowCount())
         height = header.height() + rows * view.verticalHeader().defaultSectionSize() + 2 * view.frameWidth()
-        margins = self.layout().contentsMargins()
-        width += margins.left() + margins.right()
-        extra = self.sizeHint().height() - view.sizeHint().height()
-        screen = (self.parentWidget() or self).screen() if hasattr(self, "screen") else None
-        available = (screen or QApplication.primaryScreen()).availableGeometry()
-        self.resize(
-            min(max(width, 400), available.width() * 9 // 10),
-            min(height + extra, available.height() * 9 // 10),
-        )
+        view.content_size = QSize(width, height)
+        view.updateGeometry()
+        layout = self.layout()
+        layout.activate()
+        margins = layout.contentsMargins()
+        width = max(width + margins.left() + margins.right(), 400)
+        # The summary wraps, so the height depends on the width. Measured any other way, the
+        # layout grows the window after it is placed, and it is no longer centred.
+        self._set_size(width, layout.totalHeightForWidth(width))
+
+    def _set_size(self, width: int, height: int) -> None:
+        """Resize within the screen, around the window's centre, or the results window's before
+        it is first shown."""
+        # The results window is a tab of the main window unless tabs are turned off: its window.
+        anchor = self if self.isVisible() else (self.parentWidget() or self).window()
+        # Before the first show the window's frame (title bar, borders) isn't known yet; the
+        # results window's is the same kind. Placing the window once it shows instead is too
+        # late: Windows has put it on a screen by then, and rescales it if that one's scaling
+        # differs.
+        frame, inner = anchor.frameGeometry(), anchor.geometry()
+        centre = frame.center()
+        available = (QApplication.screenAt(centre) or QApplication.primaryScreen()).availableGeometry()
+        left, top = inner.left() - frame.left(), inner.top() - frame.top()
+        right, bottom = frame.right() - inner.right(), frame.bottom() - inner.bottom()
+        width = min(width, available.width() * 9 // 10)
+        height = min(height, available.height() * 9 // 10)
+        target = QRect(0, 0, width + left + right, height + top + bottom)
+        target.moveCenter(centre)
+        target.moveLeft(max(available.left(), min(target.left(), available.right() - target.width() + 1)))
+        target.moveTop(max(available.top(), min(target.top(), available.bottom() - target.height() + 1)))
+        self.setGeometry(target.adjusted(left, top, -right, -bottom))
+
+    def _entries_at(self, index):
+        row = self.comparison.rows[index.sibling(index.row(), 0).data(SORT_ROLE)]
+        return row.entries
+
+    def _file_at(self, index):
+        """The file a cell stands for: a size cell's, or the only one in its row; else None."""
+        entries = self._entries_at(index)
+        if 1 <= index.column() <= len(entries) and entries[index.column() - 1] is not None:
+            return entries[index.column() - 1]
+        present = [entry for entry in entries if entry is not None]
+        return present[0] if len(present) == 1 else None
+
+    def _show_context_menu(self, pos) -> None:
+        index = self.view.indexAt(pos)
+        if not index.isValid():
+            return
+        entry = self._file_at(index)
+        if entry is None:
+            return
+        menu = QMenu(self)
+        menu.addAction(tr("Open with Default Application"), lambda: desktop.open_path(entry.path))
+        menu.addAction(tr("Open Containing Folder"), lambda: desktop.reveal_path(entry.path))
+        menu.exec_(self.view.viewport().mapToGlobal(pos))
 
     def _go_up(self) -> None:
         self.comparison.go_up()
@@ -148,8 +208,6 @@ class FolderCompareDialog(QDialog):
         self.app.model.compare_folders(self.comparison)
 
     def _reveal(self, index) -> None:
-        path = index.data(PATH_ROLE)
-        if path is None:
-            path = index.sibling(index.row(), 0).data(PATH_ROLE)
-        if path:
-            desktop.reveal_path(path)
+        # Where the cell stands for no one file, the row's first.
+        entry = self._file_at(index) or next(e for e in self._entries_at(index) if e is not None)
+        desktop.reveal_path(entry.path)

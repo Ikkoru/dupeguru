@@ -97,10 +97,12 @@ class TestRows:
         eq_(
             listed(comparison),
             [
-                ("only a.pak", "Only in " + os.path.join(a.name, "locales")),
-                ("only b.pak", "Only in " + os.path.join(b.name, "locales")),
+                ("only a.pak", None),
+                ("only b.pak", None),
             ],
         )
+        eq_(comparison.rows[0].entries[1], None)
+        eq_(comparison.rows[1].entries[0], None)
         eq_(comparison.file_counts, [2, 2])
 
     def test_one_level_up(self, tree):
@@ -112,8 +114,8 @@ class TestRows:
             listed(comparison),
             [
                 ("content.txt", "Different content"),
-                (os.path.join("locales", "only a.pak"), "Only in " + a.name),
-                (os.path.join("locales", "only b.pak"), "Only in " + b.name),
+                (os.path.join("locales", "only a.pak"), None),
+                (os.path.join("locales", "only b.pak"), None),
                 ("size.txt", "Different size"),
             ],
         )
@@ -152,8 +154,12 @@ class TestRows:
         comparison.compute()
         rows = dict(listed(comparison))
         # Paired by the results, but not with a file in the third folder.
-        eq_(rows["renamed a.bin"], "Only in " + a.name)
-        eq_(rows["size.txt"], "Not in " + c.name)
+        eq_(rows["renamed a.bin"], None)
+        # Two copies of different sizes: said, though the third folder lacks it.
+        eq_(rows["size.txt"], "Different size")
+        # Two copies of the same size: not read, since the third folder lacks it anyway.
+        eq_(rows["content.txt"], None)
+        eq_(comparison.same_content_count, 0)
 
     def test_folder_files_kept_together(self, tree):
         # As plain strings, "a b\x.txt" would come between "a\" and its files ("\" sorts after
