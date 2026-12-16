@@ -116,7 +116,8 @@ class TestRows:
                 ("content.txt", "Different content"),
                 (os.path.join("locales", "only a.pak"), None),
                 (os.path.join("locales", "only b.pak"), None),
-                ("size.txt", "Different size"),
+                # Different sizes: the cells show it, and the bytes aren't read.
+                ("size.txt", None),
             ],
         )
         # skipped.txt: same content in both, not grouped by the results.
@@ -155,8 +156,7 @@ class TestRows:
         rows = dict(listed(comparison))
         # Paired by the results, but not with a file in the third folder.
         eq_(rows["renamed a.bin"], None)
-        # Two copies of different sizes: said, though the third folder lacks it.
-        eq_(rows["size.txt"], "Different size")
+        eq_(rows["size.txt"], None)
         # Two copies of the same size: not read, since the third folder lacks it anyway.
         eq_(rows["content.txt"], None)
         eq_(comparison.same_content_count, 0)

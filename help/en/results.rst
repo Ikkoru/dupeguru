@@ -167,8 +167,8 @@ Action Menu
     name there, or when each other folder has a file at the same path with the same content.
     The files are aligned by their path in the compared folders, with each folder's size of
     them; a folder without the file has an empty cell, a smaller copy shows in red how much
-    smaller it is than the largest, and a Status column says where copies differ in size, or,
-    present in every folder, in content. The comparison starts with the
+    smaller it is than the largest, and a Status column says where copies of the same size, in
+    every folder, differ in content. The comparison starts with the
     folders the files are in; Up a Level compares the folders that hold those instead.
     Double-click a file to open its folder; right-click a size, or any cell of a file only one
     folder has, to open the file or its folder.
