@@ -6,7 +6,7 @@
 common, one row per relative path, one size column per folder."""
 
 from PyQt5.QtCore import Qt, QRect, QSize
-from PyQt5.QtGui import QStandardItem, QStandardItemModel
+from PyQt5.QtGui import QColor, QPalette, QStandardItem, QStandardItemModel
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -16,6 +16,8 @@ from PyQt5.QtWidgets import (
     QMenu,
     QPushButton,
     QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableView,
     QVBoxLayout,
 )
@@ -30,6 +32,58 @@ tr = trget("ui")
 # keeps a folder's files together; the size columns by bytes, an absent file first. The path
 # column's value is also how a cell finds its row, whatever the sorting.
 SORT_ROLE = Qt.UserRole + 1
+# How much smaller a size is than the row's largest, drawn in red beside it.
+SHORTFALL_ROLE = Qt.UserRole + 2
+
+
+def shortfall_text(shortfall: int) -> str:
+    # Bytes without decimals: "12.00 B" would claim a precision bytes don't have.
+    return "-" + format_size(shortfall, 0 if shortfall < 1024 else 2)
+
+
+def shortfall_colour(palette: QPalette, selected: bool) -> QColor:
+    """A red that reads on the row's background: light on a dark one, dark on a light one."""
+    background = palette.color(QPalette.Highlight if selected else QPalette.Base)
+    if selected:
+        return QColor(255, 205, 205) if background.lightness() < 160 else QColor(170, 0, 0)
+    return QColor(255, 107, 107) if background.lightness() < 128 else QColor(196, 0, 0)
+
+
+class SizeDelegate(QStyledItemDelegate):
+    """Draws a size cell's shortfall, if any, in red left of the size, which stays right-aligned
+    with the column's other sizes."""
+
+    GAP = "   "
+
+    def paint(self, painter, option, index) -> None:
+        shortfall = index.data(SHORTFALL_ROLE)
+        if not shortfall:
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text, opt.text = opt.text, ""
+        style = opt.widget.style() if opt.widget is not None else QApplication.style()
+        style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        rect = style.subElementRect(QStyle.SE_ItemViewItemText, opt, opt.widget)
+        margin = style.pixelMetric(QStyle.PM_FocusFrameHMargin, None, opt.widget) + 1
+        rect = rect.adjusted(margin, 0, -margin, 0)
+        selected = bool(opt.state & QStyle.State_Selected)
+        painter.save()
+        painter.setFont(opt.font)
+        painter.setPen(opt.palette.color(QPalette.HighlightedText if selected else QPalette.Text))
+        painter.drawText(rect, Qt.AlignRight | Qt.AlignVCenter, text)
+        painter.setPen(shortfall_colour(opt.palette, selected))
+        used = opt.fontMetrics.horizontalAdvance(text + self.GAP)
+        painter.drawText(rect.adjusted(0, 0, -used, 0), Qt.AlignRight | Qt.AlignVCenter, shortfall)
+        painter.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        hint = super().sizeHint(option, index)
+        shortfall = index.data(SHORTFALL_ROLE)
+        if shortfall:
+            hint.setWidth(hint.width() + option.fontMetrics.horizontalAdvance(self.GAP + shortfall))
+        return hint
 
 
 class ContentSizedTable(QTableView):
@@ -60,6 +114,7 @@ class FolderCompareDialog(QDialog):
         self.model = QStandardItemModel(self)
         self.model.setSortRole(SORT_ROLE)
         self.view = ContentSizedTable()
+        self.view.setItemDelegate(SizeDelegate(self.view))
         self.view.setModel(self.model)
         self.view.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.view.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -94,13 +149,16 @@ class FolderCompareDialog(QDialog):
             path_item = QStandardItem(row.relative_path)
             path_item.setData(order, SORT_ROLE)
             items = [path_item]
+            largest = max(entry.size for entry in row.entries if entry is not None)
             for entry in row.entries:
                 item = QStandardItem("" if entry is None else format_size(entry.size, 2))
                 item.setData(-1 if entry is None else entry.size, SORT_ROLE)
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if entry is not None:
-                    # The exact size too: two sizes can differ by less than they're rounded to.
-                    item.setToolTip(tr("{}\n{:,} bytes").format(entry.path, entry.size))
+                    item.setToolTip(str(entry.path))
+                    if entry.size < largest:
+                        # Also says which is smaller where the sizes are rounded to the same.
+                        item.setData(shortfall_text(largest - entry.size), SHORTFALL_ROLE)
                 items.append(item)
             if with_status:
                 status_item = QStandardItem(row.status or "")
